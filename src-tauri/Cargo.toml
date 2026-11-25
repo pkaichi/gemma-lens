@@ -1,0 +1,41 @@
+[package]
+name = "gemma-lens"
+version = "0.1.0"
+description = "Offline image & text analyzer powered by a local Gemma 4 E4B"
+edition = "2021"
+rust-version = "1.85"
+
+[lib]
+name = "gemma_lens_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+encoding_rs = "0.8"
+thiserror = "2"
+# llama.cpp を Rust プロセス内に組み込む（mtmd = 画像入力対応）
+llama-cpp-2 = { version = "0.1.161", features = ["mtmd"] }
+
+# macOS は Metal を常に有効化
+[target.'cfg(target_os = "macos")'.dependencies]
+llama-cpp-2 = { version = "0.1.161", features = ["mtmd", "metal"] }
+
+[features]
+# GPU バックエンドはビルド時に選択する: `--features cuda` / `--features vulkan`
+cuda = ["llama-cpp-2/cuda"]
+vulkan = ["llama-cpp-2/vulkan"]
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true
+
+# デバッグビルドでも推論は最適化しないと極端に遅いので依存は最適化する
+[profile.dev.package."*"]
+opt-level = 3
