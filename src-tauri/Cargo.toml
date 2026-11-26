@@ -13,7 +13,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
+# ブラウザで画面を開く
+tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
@@ -21,6 +23,9 @@ encoding_rs = "0.8"
 thiserror = "2"
 # llama.cpp を Rust プロセス内に組み込む（mtmd = 画像入力対応）
 llama-cpp-2 = { version = "0.1.161", features = ["mtmd"] }
+tokio = { version = "1", features = ["net", "sync"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+axum = "0.8"
 
 # macOS は Metal を常に有効化
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -39,3 +44,7 @@ strip = true
 # デバッグビルドでも推論は最適化しないと極端に遅いので依存は最適化する
 [profile.dev.package."*"]
 opt-level = 3
+
+# 2 回目の起動では新しいプロセスを立てず、既存のアプリがブラウザを開く
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+tauri-plugin-single-instance = "2"

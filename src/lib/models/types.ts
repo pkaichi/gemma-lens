@@ -1,4 +1,4 @@
-// Rust 側 (src-tauri/src/engine/types.rs) と対応する型
+// Rust 側 (src-tauri/src/engine/types.rs, settings.rs) と対応する型
 
 export type EngineStatus =
   | { state: "loading"; message: string }
@@ -16,14 +16,24 @@ export interface DocumentPayload {
   content: string;
 }
 
-export interface AnalyzeRequest {
-  system?: string;
-  prompt: string;
-  documents: DocumentPayload[];
+/** エンジンへ送る 1 発言 */
+export interface WireMessage {
+  role: "user" | "model";
+  text: string;
   /** Base64 (data URL 可) */
   images: string[];
-  maxTokens?: number;
-  temperature?: number;
+  documents: DocumentPayload[];
+}
+
+/** 生成パラメータはサーバー側の設定 (/config) が使われる */
+export interface AnalyzeRequest {
+  messages: WireMessage[];
+}
+
+export interface GenerationSettings {
+  systemPrompt: string;
+  temperature: number;
+  maxTokens: number;
 }
 
 export type Attachment =
@@ -35,7 +45,19 @@ export interface RunStats {
   generatedTokens: number;
   elapsedMs: number;
   tokensPerSecond: number;
-  cancelled: boolean;
+}
+
+export type MessageState = "encoding" | "generating" | "done" | "cancelled" | "error";
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  attachments: Attachment[];
+  createdAt: number;
+  state: MessageState;
+  error?: string;
+  stats?: RunStats;
 }
 
 export interface Preset {

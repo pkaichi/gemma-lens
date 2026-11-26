@@ -1,5 +1,7 @@
 //! エンジンとフロントエンドの間でやり取りするデータ型（Model 層のドメイン型）。
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -39,17 +41,40 @@ pub enum EngineStatus {
     Error { message: String },
 }
 
-/// 解析リクエスト。
+/// 会話の話者。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Role {
+    User,
+    Model,
+}
+
+/// 会話の 1 発言。
 #[derive(Debug, Clone)]
-pub struct AnalyzeRequest {
-    pub system: Option<String>,
-    pub prompt: String,
+pub struct Turn {
+    pub role: Role,
+    pub text: String,
     /// 添付テキスト文書 (ファイル名, 本文)
     pub documents: Vec<(String, String)>,
     /// 画像ファイルのバイト列 (png / jpg / webp / bmp / gif など)
     pub images: Vec<Vec<u8>>,
+}
+
+/// 解析リクエスト（会話履歴 + 生成パラメータ）。
+#[derive(Debug, Clone)]
+pub struct AnalyzeRequest {
+    pub system: Option<String>,
+    /// 古い順。最後はユーザーの発言。
+    pub turns: Vec<Turn>,
     pub max_tokens: u32,
     pub temperature: f32,
+}
+
+impl AnalyzeRequest {
+    /// 会話全体の画像を出現順に返す（プロンプト中のメディアマーカーと同じ順）。
+    pub fn images(&self) -> impl Iterator<Item = &[u8]> {
+        self.turns.iter().flat_map(|t| t.images.iter().map(Vec::as_slice))
+    }
 }
 
 /// 生成中にストリーミングで送るイベント。
@@ -63,23 +88,121 @@ pub enum StreamEvent {
     Error { message: String },
 }
 
-/// フロントから受け取る解析リクエスト（IPC 用 DTO）。
+/// 1 リクエストで受け付ける発言数の上限
+const MAX_MESSAGES: usize = 200;
+
+/// フロントから受け取る解析リクエスト（IPC / HTTP 共通の DTO）。
+/// 生成パラメータはサーバー側の設定を使うので含まない。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzeRequestDto {
-    pub system: Option<String>,
-    pub prompt: String,
+    pub messages: Vec<MessageDto>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageDto {
+    pub role: Role,
     #[serde(default)]
-    pub documents: Vec<DocumentDto>,
-    /// Base64 エンコードされた画像
+    pub text: String,
+    /// Base64 エンコードされた画像（data URL 可）
     #[serde(default)]
     pub images: Vec<String>,
-    pub max_tokens: Option<u32>,
-    pub temperature: Option<f32>,
+    #[serde(default)]
+    pub documents: Vec<DocumentDto>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct DocumentDto {
     pub name: String,
     pub content: String,
+}
+
+impl AnalyzeRequestDto {
+    /// 画像をデコードし、会話として正しい形か検証する。
+    pub fn into_turns(self) -> Result<Vec<Turn>, String> {
+        match self.messages.last() {
+            None => return Err("メッセージがありません".into()),
+            Some(m) if m.role != Role::User => return Err("最後のメッセージはユーザーの発言にしてください".into()),
+            Some(_) => {}
+        }
+        if MAX_MESSAGES < self.messages.len() {
+            return Err(format!("会話が長すぎます（{MAX_MESSAGES} 件まで）。新しい会話を始めてください。"));
+        }
+
+        let mut image_no = 0;
+        self.messages
+            .into_iter()
+            .map(|m| {
+                let images = m
+                    .images
+                    .iter()
+                    .map(|b64| {
+                        image_no += 1;
+                        BASE64
+                            .decode(strip_data_url(b64))
+                            .map_err(|e| format!("画像 {image_no} のデコードに失敗しました: {e}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Turn {
+                    role: m.role,
+                    text: m.text,
+                    documents: m.documents.into_iter().map(|d| (d.name, d.content)).collect(),
+                    images,
+                })
+            })
+            .collect()
+    }
+}
+
+/// `data:image/png;base64,....` 形式でも素の Base64 でも受け付ける。
+fn strip_data_url(s: &str) -> &str {
+    match s.split_once(";base64,") {
+        Some((head, body)) if head.starts_with("data:") => body,
+        _ => s,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(role: Role, images: Vec<&str>) -> MessageDto {
+        MessageDto {
+            role,
+            text: "t".into(),
+            images: images.into_iter().map(String::from).collect(),
+            documents: vec![],
+        }
+    }
+
+    #[test]
+    fn strips_data_url_prefix() {
+        assert_eq!(strip_data_url("data:image/png;base64,QUJD"), "QUJD");
+        assert_eq!(strip_data_url("QUJD"), "QUJD");
+    }
+
+    #[test]
+    fn converts_conversation() {
+        let dto = AnalyzeRequestDto {
+            messages: vec![
+                msg(Role::User, vec!["data:image/png;base64,QUJD"]),
+                msg(Role::Model, vec![]),
+                msg(Role::User, vec![]),
+            ],
+        };
+        let turns = dto.into_turns().unwrap();
+        assert_eq!(turns.len(), 3);
+        assert_eq!(turns[0].images, vec![b"ABC".to_vec()]);
+        assert_eq!(turns[1].role, Role::Model);
+    }
+
+    #[test]
+    fn rejects_invalid_conversations() {
+        assert!(AnalyzeRequestDto { messages: vec![] }.into_turns().is_err());
+        let ends_with_model = AnalyzeRequestDto { messages: vec![msg(Role::User, vec![]), msg(Role::Model, vec![])] };
+        assert!(ends_with_model.into_turns().is_err());
+        let broken = AnalyzeRequestDto { messages: vec![msg(Role::User, vec!["!!!"])] };
+        assert!(broken.into_turns().is_err());
+    }
 }

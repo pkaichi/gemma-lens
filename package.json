@@ -12,9 +12,6 @@
     "app:dev": "tauri dev",
     "app:build": "tauri build --config src-tauri/tauri.bundle.conf.json"
   },
-  "dependencies": {
-    "@tauri-apps/api": "^2.12.5"
-  },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
     "@tauri-apps/cli": "^2.12.6",

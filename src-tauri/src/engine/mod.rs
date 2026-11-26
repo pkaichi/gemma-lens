@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
-pub use types::{AnalyzeRequest, EngineConfig, EngineStatus, StreamEvent};
+pub use types::{AnalyzeRequest, EngineConfig, EngineStatus, Role, StreamEvent, Turn};
 
 /// 状態変化の通知先
 pub type StatusSink = Arc<dyn Fn(&EngineStatus) + Send + Sync>;
@@ -24,6 +24,8 @@ struct Job {
     sink: EventSink,
 }
 
+/// 複製しても同じワーカーを指す（Tauri コマンドと HTTP サーバーで共有する）。
+#[derive(Clone)]
 pub struct Engine {
     tx: mpsc::Sender<Job>,
     cancel: Arc<AtomicBool>,

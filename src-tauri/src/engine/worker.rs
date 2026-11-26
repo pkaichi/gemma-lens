@@ -124,8 +124,7 @@ fn generate(
     let n_past = match mtmd {
         Some(mtmd) => {
             let bitmaps = req
-                .images
-                .iter()
+                .images()
                 .enumerate()
                 .map(|(i, bytes)| {
                     MtmdBitmap::from_buffer(mtmd, bytes, false)
@@ -145,7 +144,7 @@ fn generate(
                 .map_err(|e| format!("入力の評価に失敗しました: {e}"))?
         }
         None => {
-            if !req.images.is_empty() {
+            if req.images().next().is_some() {
                 return Err("画像エンコーダ (mmproj) が読み込まれていないため画像を解析できません".into());
             }
             eval_text(model, ctx, &prompt_text, n_batch, n_ctx)?
@@ -260,7 +259,7 @@ fn ensure_fits(n_ctx: i32, needed: i32) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "入力が長すぎます（{needed} トークン / 上限 {n_ctx}）。文書や画像を減らしてください。"
+            "入力が長すぎます（{needed} トークン / 上限 {n_ctx}）。新しい会話を始めるか、文書や画像を減らしてください。"
         ))
     }
 }

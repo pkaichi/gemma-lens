@@ -10,18 +10,9 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "title": "Gemma Lens",
-        "width": 1200,
-        "height": 800,
-        "minWidth": 800,
-        "minHeight": 560,
-        "dragDropEnabled": false
-      }
-    ],
+    "windows": [],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": null
     }
   },
   "bundle": {
