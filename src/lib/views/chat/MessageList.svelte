@@ -16,6 +16,7 @@
     void vm.messages.length;
     void last?.text;
     void last?.state;
+    void last?.progress;
     if (!stickToBottom && last?.role !== "user") return;
     tick().then(() => list && (list.scrollTop = list.scrollHeight));
   });
@@ -24,7 +25,7 @@
 <div class="list" bind:this={list} onscroll={onScroll}>
   {#if vm.messages.length === 0}
     <div class="empty">
-      <p class="pill">画像やテキストを送ると、Gemma が解析して返信します</p>
+      <p class="pill">画像・PDF・テキストを送ると、Gemma が解析して返信します</p>
       <p class="pill">ネットワークには一切接続しません</p>
     </div>
   {/if}

@@ -51,12 +51,15 @@ impl Settings {
     }
 
     /// 会話履歴にこの設定を適用して解析リクエストを作る。
-    pub fn request(&self, turns: Vec<Turn>) -> AnalyzeRequest {
+    /// `max_tokens` と `temperature` は設定値より小さくする方向にだけ効く。
+    pub fn request(&self, turns: Vec<Turn>, max_tokens: Option<u32>, temperature: Option<f32>) -> AnalyzeRequest {
         AnalyzeRequest {
             system: Some(self.system_prompt.clone()).filter(|s| !s.is_empty()),
             turns,
-            max_tokens: self.max_tokens,
-            temperature: self.temperature,
+            max_tokens: max_tokens.map_or(self.max_tokens, |n| n.clamp(1, self.max_tokens)),
+            temperature: temperature
+                .filter(|t| t.is_finite())
+                .map_or(self.temperature, |t| t.clamp(0.0, self.temperature)),
         }
     }
 }
@@ -128,7 +131,24 @@ mod tests {
     #[test]
     fn empty_system_prompt_is_omitted() {
         let s = Settings { system_prompt: String::new(), ..Settings::default() };
-        assert!(s.request(vec![]).system.is_none());
+        assert!(s.request(vec![], None, None).system.is_none());
+    }
+
+    #[test]
+    fn max_tokens_override_only_lowers() {
+        let s = Settings { max_tokens: 1024, ..Settings::default() };
+        assert_eq!(s.request(vec![], None, None).max_tokens, 1024);
+        assert_eq!(s.request(vec![], Some(256), None).max_tokens, 256);
+        assert_eq!(s.request(vec![], Some(99_999), None).max_tokens, 1024);
+    }
+
+    #[test]
+    fn temperature_override_only_lowers() {
+        let s = Settings { temperature: 0.8, ..Settings::default() };
+        assert_eq!(s.request(vec![], None, None).temperature, 0.8);
+        assert_eq!(s.request(vec![], None, Some(0.0)).temperature, 0.0);
+        assert_eq!(s.request(vec![], None, Some(1.5)).temperature, 0.8);
+        assert_eq!(s.request(vec![], None, Some(f32::NAN)).temperature, 0.8);
     }
 
     #[test]

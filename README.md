@@ -80,6 +80,16 @@ Starting the app puts an icon in the system tray and opens `http://localhost:142
 - Override the port with `GEMMA_LENS_PORT`
 - API: `GET /api/status`, `GET /api/status/stream` (SSE), `POST /api/analyze` (conversation in, NDJSON stream out), `POST /api/cancel`, `GET|PUT|DELETE /api/settings`
 
+### PDF
+
+PDFs are read in the browser with pdf.js (bundled, including CMaps for Japanese text, so it works offline).
+
+- Text pages are extracted as text (NFKC-normalized); pages with almost no text (scans) are rendered as images
+- A PDF that fits in one pass is sent as-is. A longer one is **split into chunks** (~4,500 tokens / up to 3 page images each),
+  each chunk is read in turn to extract what's relevant to the question (temperature 0), and the notes are merged
+  (`src/lib/models/pdfChunker.ts`, `pdfReader.ts`). The notes stay in the conversation, so follow-up questions don't re-read the PDF
+- Up to 200 pages, 100MB per file
+
 ### Settings page
 
 Generation settings (system prompt, temperature, max tokens) are edited at `http://localhost:1420/config` (alias: `/settings`).

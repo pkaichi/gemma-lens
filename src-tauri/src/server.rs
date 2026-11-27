@@ -36,9 +36,9 @@ const RELEASE_PORT: u16 = 1420;
 const DEV_PORT: u16 = 1430;
 /// 画像 (Base64) を複数添付しても収まる上限
 const MAX_BODY_BYTES: usize = 128 * 1024 * 1024;
-/// ブラウザ向けの CSP。Tauri 用の CSP は IPC 専用なのでそのまま使わない。
-const PAGE_CSP: &str =
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'";
+/// ブラウザ向けの CSP。pdf.js の画像デコーダ (wasm) のため 'wasm-unsafe-eval' を許可する。
+const PAGE_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+    img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:";
 
 #[derive(Clone)]
 struct AppState {
@@ -140,8 +140,9 @@ async fn status_stream(
 }
 
 async fn analyze(State(s): State<AppState>, Json(dto): Json<AnalyzeRequestDto>) -> Response {
+    let (max_tokens, temperature) = (dto.max_tokens, dto.temperature);
     let req = match dto.into_turns() {
-        Ok(turns) => s.settings.get().request(turns),
+        Ok(turns) => s.settings.get().request(turns, max_tokens, temperature),
         Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
     };
 

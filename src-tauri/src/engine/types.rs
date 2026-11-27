@@ -97,6 +97,12 @@ const MAX_MESSAGES: usize = 200;
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzeRequestDto {
     pub messages: Vec<MessageDto>,
+    /// 生成トークン数をさらに絞りたい時だけ指定する（設定値を超える値は無視される）
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+    /// 温度をさらに下げたい時だけ指定する（PDF の抜き出しなど、決定的にしたい処理用）
+    #[serde(default)]
+    pub temperature: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -190,6 +196,8 @@ mod tests {
                 msg(Role::Model, vec![]),
                 msg(Role::User, vec![]),
             ],
+            max_tokens: None,
+            temperature: None,
         };
         let turns = dto.into_turns().unwrap();
         assert_eq!(turns.len(), 3);
@@ -199,10 +207,10 @@ mod tests {
 
     #[test]
     fn rejects_invalid_conversations() {
-        assert!(AnalyzeRequestDto { messages: vec![] }.into_turns().is_err());
-        let ends_with_model = AnalyzeRequestDto { messages: vec![msg(Role::User, vec![]), msg(Role::Model, vec![])] };
+        assert!(AnalyzeRequestDto { messages: vec![], max_tokens: None, temperature: None }.into_turns().is_err());
+        let ends_with_model = AnalyzeRequestDto { messages: vec![msg(Role::User, vec![]), msg(Role::Model, vec![])], max_tokens: None, temperature: None };
         assert!(ends_with_model.into_turns().is_err());
-        let broken = AnalyzeRequestDto { messages: vec![msg(Role::User, vec!["!!!"])] };
+        let broken = AnalyzeRequestDto { messages: vec![msg(Role::User, vec!["!!!"])], max_tokens: None, temperature: None };
         assert!(broken.into_turns().is_err());
     }
 }

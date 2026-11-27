@@ -2,6 +2,8 @@
 import { analyzerService } from "../models/analyzerService";
 import { AttachmentError, loadAttachment } from "../models/attachmentLoader";
 import { toWireMessages } from "../models/chatMapper";
+import { fitsInOneChunk } from "../models/pdfChunker";
+import { CancelledError, readPdfInChunks, type CancelSignal } from "../models/pdfReader";
 import { DEFAULT_PROMPT, PRESETS } from "../models/presets";
 import type { Attachment, ChatMessage, EngineStatus, Preset, StreamEvent } from "../models/types";
 
@@ -15,6 +17,8 @@ export class ChatViewModel {
   draft = $state("");
   pending = $state<Attachment[]>([]);
   notices = $state<string[]>([]);
+  /** 添付ファイル（PDF など）を読み込み中 */
+  loadingFiles = $state(0);
 
   readonly presets: Preset[] = PRESETS;
 
@@ -22,13 +26,17 @@ export class ChatViewModel {
   readonly isReady = $derived(this.status.state === "ready");
   readonly visionEnabled = $derived(this.status.state === "ready" && this.status.vision);
   readonly isRunning = $derived(
-    this.messages.some((m) => m.state === "encoding" || m.state === "generating"),
+    this.messages.some((m) => m.state === "reading" || m.state === "encoding" || m.state === "generating"),
   );
   readonly canSend = $derived(
-    this.isReady && !this.isRunning && (0 < this.draft.trim().length || 0 < this.pending.length),
+    this.isReady &&
+      !this.isRunning &&
+      this.loadingFiles === 0 &&
+      (0 < this.draft.trim().length || 0 < this.pending.length),
   );
 
   private promptTokens = 0;
+  private signal: CancelSignal = { cancelled: false };
 
   /** 画面表示時に呼ぶ。戻り値の関数で購読を解除する。 */
   init(): () => void {
@@ -54,17 +62,25 @@ export class ChatViewModel {
 
   async addFiles(files: Iterable<File>): Promise<void> {
     const notices: string[] = [];
-    for (const file of files) {
-      try {
-        const attachment = await loadAttachment(file);
-        if (attachment.kind === "image" && this.isReady && !this.visionEnabled) {
-          notices.push(`${attachment.name}: 画像エンコーダが無効のため画像は送れません`);
-          continue;
+    // 起動直後で状態が分からない時は画像も扱える前提で読み込む
+    const vision = !this.isReady || this.visionEnabled;
+    this.loadingFiles++;
+    try {
+      for (const file of files) {
+        try {
+          const { attachment, warnings } = await loadAttachment(file, { vision });
+          if (attachment.kind === "image" && !vision) {
+            notices.push(`${attachment.name}: 画像エンコーダが無効のため画像は送れません`);
+            continue;
+          }
+          this.pending.push(attachment);
+          notices.push(...warnings);
+        } catch (e) {
+          notices.push(e instanceof AttachmentError ? e.message : `${file.name}: 読み込みに失敗しました`);
         }
-        this.pending.push(attachment);
-      } catch (e) {
-        notices.push(e instanceof AttachmentError ? e.message : `${file.name}: 読み込みに失敗しました`);
       }
+    } finally {
+      this.loadingFiles--;
     }
     this.notices = notices;
   }
@@ -92,7 +108,7 @@ export class ChatViewModel {
     this.pending = [];
     this.notices = [];
 
-    const request = { messages: toWireMessages(this.messages) };
+    const question = this.messages[this.messages.length - 1];
     this.messages.push({
       id: newId(),
       role: "assistant",
@@ -103,17 +119,40 @@ export class ChatViewModel {
     });
     // push 後の要素はリアクティブなプロキシなので、これを書き換えれば画面に反映される
     const reply = this.messages[this.messages.length - 1];
+    const signal: CancelSignal = { cancelled: false };
+    this.signal = signal;
 
     try {
+      // 1 回に収まらない PDF は、分割して読んだメモに置き換えてから送る。
+      // 以前に中断して読み終えていない PDF も、ここで今の質問に沿って読む。
+      const attachments = this.messages.slice(0, -1).flatMap((m) => m.attachments);
+      for (const a of attachments) {
+        if (a.kind !== "pdf" || a.digest !== undefined || fitsInOneChunk(a.pages)) continue;
+        reply.state = "reading";
+        a.digest = await readPdfInChunks(a.name, a.pages, a.totalPages, question.text, signal, (p) => {
+          reply.progress = `${p.label} ${p.done + 1}/${p.total}`;
+        });
+      }
+      reply.progress = undefined;
+      reply.state = "encoding";
+
+      const request = { messages: toWireMessages(this.messages.slice(0, -1)) };
       await analyzerService.analyze(request, (event) => this.handleEvent(reply, event));
     } catch (e) {
-      reply.state = "error";
-      reply.error = String(e);
+      reply.progress = undefined;
+      if (e instanceof CancelledError) {
+        reply.state = "cancelled";
+      } else {
+        reply.state = "error";
+        reply.error = e instanceof Error ? e.message : String(e);
+      }
     }
   }
 
   async cancel(): Promise<void> {
-    if (this.isRunning) await analyzerService.cancel();
+    if (!this.isRunning) return;
+    this.signal.cancelled = true;
+    await analyzerService.cancel();
   }
 
   /** 会話をリセットする。生成中なら止める。 */

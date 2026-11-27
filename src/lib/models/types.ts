@@ -28,6 +28,10 @@ export interface WireMessage {
 /** 生成パラメータはサーバー側の設定 (/config) が使われる */
 export interface AnalyzeRequest {
   messages: WireMessage[];
+  /** 返信の長さをさらに絞る時だけ指定（設定値を超える値は無視される） */
+  maxTokens?: number;
+  /** 温度をさらに下げる時だけ指定（設定値を超える値は無視される） */
+  temperature?: number;
 }
 
 export interface GenerationSettings {
@@ -36,9 +40,26 @@ export interface GenerationSettings {
   maxTokens: number;
 }
 
+export interface PdfPage {
+  number: number;
+  text: string;
+  /** 文字のないページ（スキャン）を画像化したもの (data URL) */
+  image?: string;
+}
+
 export type Attachment =
   | { id: string; kind: "image"; name: string; size: number; dataUrl: string }
-  | { id: string; kind: "document"; name: string; size: number; content: string };
+  | { id: string; kind: "document"; name: string; size: number; content: string }
+  | {
+      id: string;
+      kind: "pdf";
+      name: string;
+      size: number;
+      pages: PdfPage[];
+      totalPages: number;
+      /** 分割して読んだメモ。あれば以降の会話ではページ本体の代わりにこれを送る */
+      digest?: string;
+    };
 
 export interface RunStats {
   promptTokens: number;
@@ -47,7 +68,7 @@ export interface RunStats {
   tokensPerSecond: number;
 }
 
-export type MessageState = "encoding" | "generating" | "done" | "cancelled" | "error";
+export type MessageState = "reading" | "encoding" | "generating" | "done" | "cancelled" | "error";
 
 export interface ChatMessage {
   id: string;
@@ -58,6 +79,8 @@ export interface ChatMessage {
   state: MessageState;
   error?: string;
   stats?: RunStats;
+  /** 長い PDF を分割して読んでいる間の進み具合 */
+  progress?: string;
 }
 
 export interface Preset {

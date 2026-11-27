@@ -5,13 +5,15 @@
   let { message, onCopy }: { message: ChatMessage; onCopy: (m: ChatMessage) => void } = $props();
 
   const isUser = $derived(message.role === "user");
-  const isWaiting = $derived(message.state === "encoding" || (message.state === "generating" && message.text === ""));
-  const isStreaming = $derived(message.state === "encoding" || message.state === "generating");
+  const isWaiting = $derived(
+    message.state === "reading" || message.state === "encoding" || (message.state === "generating" && message.text === ""),
+  );
+  const isStreaming = $derived(isWaiting || message.state === "generating");
   const time = $derived(
     new Date(message.createdAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }),
   );
   const images = $derived(message.attachments.filter((a) => a.kind === "image"));
-  const documents = $derived(message.attachments.filter((a) => a.kind === "document"));
+  const files = $derived(message.attachments.filter((a) => a.kind !== "image"));
 </script>
 
 <div class="row" class:user={isUser}>
@@ -25,13 +27,20 @@
     {#each images as img (img.id)}
       <img class="photo" src={img.dataUrl} alt={img.name} />
     {/each}
-    {#each documents as doc (doc.id)}
-      <div class="file"><Icon name="file" size={16} /><span>{doc.name}</span></div>
+    {#each files as file (file.id)}
+      <div class="file">
+        <Icon name="file" size={16} />
+        <span>{file.name}</span>
+        {#if file.kind === "pdf"}<small>{file.totalPages}ページ</small>{/if}
+      </div>
     {/each}
 
     <div class="line">
       {#if isWaiting}
-        <div class="bubble typing" aria-label="考え中"><span></span><span></span><span></span></div>
+        <div class="bubble typing" aria-label="考え中">
+          <span></span><span></span><span></span>
+          {#if message.progress}<em>{message.progress}</em>{/if}
+        </div>
       {:else if message.text || message.state === "error"}
         <div class="bubble" class:error={message.state === "error"}>
           {#if message.text}<p>{message.text}</p>{/if}
@@ -104,7 +113,8 @@
   .err { color: var(--danger); font-size: 13px; }
   .bubble.error p + p { margin-top: 6px; }
 
-  .typing { display: flex; gap: 4px; padding: 12px 14px; }
+  .typing { display: flex; align-items: center; gap: 4px; padding: 12px 14px; }
+  .typing em { font-style: normal; font-size: 12px; color: var(--meta); margin-left: 6px; position: relative; }
   .typing span {
     width: 7px; height: 7px; border-radius: 50%; background: var(--meta);
     animation: blink 1.2s infinite ease-in-out;
@@ -134,4 +144,5 @@
     font-size: 13px; max-width: 260px;
   }
   .file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file small { color: var(--muted); flex: none; }
 </style>

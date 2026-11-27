@@ -1,11 +1,47 @@
-import { defineConfig } from "vite";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 const host = process.env.TAURI_DEV_HOST;
 
+/**
+ * pdf.js が実行時に読む補助ファイル（日本語 PDF 用の CMap、標準フォント、画像デコーダの wasm など）を
+ * `/pdfjs/<dir>/` で配信・同梱する。オフライン動作のため CDN は使わない。
+ */
+function pdfjsAssets(): Plugin {
+  const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
+  const dirs = ["cmaps", "standard_fonts", "wasm", "iccs"];
+  const prefix = "/pdfjs/";
+
+  return {
+    name: "pdfjs-assets",
+    configureServer(server) {
+      server.middlewares.use(prefix, (req, res, next) => {
+        const rel = decodeURIComponent((req.url ?? "").split("?")[0]).replace(/^\/+/, "");
+        const [dir] = rel.split("/");
+        const file = join(root, rel);
+        if (!dirs.includes(dir) || rel.includes("..") || !existsSync(file) || !statSync(file).isFile()) return next();
+        if (file.endsWith(".wasm")) res.setHeader("Content-Type", "application/wasm");
+        res.end(readFileSync(file));
+      });
+    },
+    generateBundle() {
+      for (const dir of dirs) {
+        for (const name of readdirSync(join(root, dir))) {
+          const file = join(root, dir, name);
+          if (!statSync(file).isFile()) continue;
+          this.emitFile({ type: "asset", fileName: `pdfjs/${dir}/${name}`, source: readFileSync(file) });
+        }
+      }
+    },
+  };
+}
+
 // Tauri 用の Vite 設定（https://v2.tauri.app/start/frontend/vite/）
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), pdfjsAssets()],
   clearScreen: false,
   server: {
     port: 1420,

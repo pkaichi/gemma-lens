@@ -47,6 +47,10 @@
     <p class="notice">{n}</p>
   {/each}
 
+  {#if 0 < vm.loadingFiles}
+    <p class="loading">ファイルを読み込んでいます…</p>
+  {/if}
+
   {#if 0 < vm.pending.length}
     <ul class="pending">
       {#each vm.pending as a (a.id)}
@@ -54,7 +58,10 @@
           {#if a.kind === "image"}
             <img src={a.dataUrl} alt={a.name} />
           {:else}
-            <div class="doc"><Icon name="file" size={18} /><span>{a.name}</span></div>
+            <div class="doc">
+              <Icon name="file" size={18} />
+              <span>{a.kind === "pdf" ? `PDF ${a.totalPages}p` : a.name}</span>
+            </div>
           {/if}
           <button type="button" class="remove" aria-label="{a.name} を外す" onclick={() => vm.removePending(a.id)}>
             <Icon name="close" size={12} />
@@ -69,7 +76,7 @@
       <Icon name="plus" size={22} />
     </button>
     <input bind:this={fileInput} type="file" multiple hidden onchange={onPick}
-      accept="image/*,.txt,.md,.csv,.tsv,.json,.log,.xml,.html,.yaml,.yml,.toml" />
+      accept="image/*,.pdf,application/pdf,.txt,.md,.csv,.tsv,.json,.log,.xml,.html,.yaml,.yml,.toml" />
 
     <textarea bind:this={textarea} rows="1" bind:value={vm.draft} onkeydown={onKeydown}
       placeholder="メッセージを入力（Shift+Enter で改行）"></textarea>
@@ -108,6 +115,7 @@
   }
   .quick button:hover { background: var(--accent); color: var(--accent-text); }
   .notice { margin: 0; font-size: 12px; color: var(--warn); }
+  .loading { margin: 0; font-size: 12px; color: var(--muted); }
 
   .pending { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; overflow-x: auto; }
   .pending li { position: relative; flex: none; }
