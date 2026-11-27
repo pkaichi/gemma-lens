@@ -3,6 +3,7 @@ name = "gemma-lens"
 version = "0.1.0"
 description = "Offline image & text analyzer powered by a local Gemma 4 E4B"
 edition = "2021"
+license = "MIT"
 rust-version = "1.85"
 
 [lib]

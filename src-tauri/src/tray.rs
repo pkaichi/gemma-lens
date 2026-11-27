@@ -70,6 +70,7 @@ pub fn status_label(status: &EngineStatus) -> String {
             if gpu.is_some() { "GPU" } else { "CPU" },
             if *vision { "画像とテキスト" } else { "テキストのみ" }
         ),
+        EngineStatus::MissingModel { .. } => "モデルが見つかりません（チャット画面に手順があります）".into(),
         EngineStatus::Error { message } => format!("エラー: {message}"),
     }
 }

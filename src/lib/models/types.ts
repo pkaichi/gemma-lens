@@ -3,6 +3,7 @@
 export type EngineStatus =
   | { state: "loading"; message: string }
   | { state: "ready"; modelName: string; vision: boolean; gpu: string | null }
+  | { state: "missingModel"; dir: string; file: string }
   | { state: "error"; message: string };
 
 export type StreamEvent =

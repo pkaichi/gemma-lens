@@ -19,6 +19,8 @@
         ・ {vm.status.gpu ? `GPU: ${vm.status.gpu}` : "CPU で動作中"}
       {:else if vm.status.state === "loading"}
         {vm.status.message}
+      {:else if vm.status.state === "missingModel"}
+        モデルが見つかりません: {vm.status.dir}
       {:else}
         エラー: {vm.status.message}
       {/if}

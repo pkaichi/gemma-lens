@@ -10,7 +10,7 @@ use std::path::PathBuf;
 pub struct EngineConfig {
     /// 言語モデル本体 (GGUF)
     pub model_path: PathBuf,
-    /// 画像エンコーダ (mmproj GGUF)。None なら画像解析は無効。
+    /// 画像エンコーダ (mmproj GGUF)。None またはファイルが無ければ画像解析は無効。
     pub mmproj_path: Option<PathBuf>,
     /// コンテキスト長（トークン数）
     pub n_ctx: u32,
@@ -51,6 +51,8 @@ pub enum EngineStatus {
         /// モデルを載せている GPU（CPU で動いている時は None）
         gpu: Option<String>,
     },
+    /// モデルが置かれていない。`dir` に置くと自動で読み込む
+    MissingModel { dir: String, file: String },
     Error { message: String },
 }
 

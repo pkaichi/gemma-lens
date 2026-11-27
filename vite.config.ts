@@ -28,6 +28,8 @@ function pdfjsAssets(): Plugin {
       });
     },
     generateBundle() {
+      // pdf.js 本体のライセンス（Apache-2.0）。各フォルダのライセンスは下のループで一緒に同梱される
+      this.emitFile({ type: "asset", fileName: "pdfjs/LICENSE", source: readFileSync(join(root, "LICENSE")) });
       for (const dir of dirs) {
         for (const name of readdirSync(join(root, dir))) {
           const file = join(root, dir, name);
@@ -48,7 +50,8 @@ export default defineConfig({
     strictPort: true,
     host: host || false,
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
-    watch: { ignored: ["**/src-tauri/**"] },
+    // モデル（数 GB）のダウンロード中の書き込みも監視しない
+    watch: { ignored: ["**/src-tauri/**", "**/models/**"] },
     // ブラウザで開発サーバーを開いた時、推論 API はアプリ側 (src-tauri/src/server.rs) へ転送する
     proxy: { "/api": "http://127.0.0.1:1430" },
   },

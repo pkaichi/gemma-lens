@@ -2,6 +2,7 @@
 import { analyzerService } from "../models/analyzerService";
 import { AttachmentError, loadAttachment } from "../models/attachmentLoader";
 import { toWireMessages } from "../models/chatMapper";
+import { modelSetup } from "../models/modelSetup";
 import { fitsInOneChunk } from "../models/pdfChunker";
 import { CancelledError, readPdfInChunks, type CancelSignal } from "../models/pdfReader";
 import { DEFAULT_PROMPT, PRESETS } from "../models/presets";
@@ -25,6 +26,12 @@ export class ChatViewModel {
   // --- 派生状態 ---
   readonly isReady = $derived(this.status.state === "ready");
   readonly visionEnabled = $derived(this.status.state === "ready" && this.status.vision);
+  /** モデルが置かれていない時の案内（置き場所と実行コマンド）。置かれていれば null */
+  readonly missingModel = $derived(
+    this.status.state === "missingModel" ? modelSetup(this.status.dir, this.status.file) : null,
+  );
+  /** 案内のうち、直前にコピーしたもの */
+  copiedSetup = $state<"dir" | "command" | null>(null);
   readonly isRunning = $derived(
     this.messages.some((m) => m.state === "reading" || m.state === "encoding" || m.state === "generating"),
   );
@@ -58,6 +65,18 @@ export class ChatViewModel {
       disposed = true;
       unlisten?.();
     };
+  }
+
+  /** モデルの置き場所、またはダウンロード用のコマンドをコピーする */
+  async copySetup(kind: "dir" | "command"): Promise<void> {
+    if (!this.missingModel) return;
+    try {
+      await navigator.clipboard.writeText(this.missingModel[kind]);
+      this.copiedSetup = kind;
+      setTimeout(() => (this.copiedSetup = null), 1500);
+    } catch {
+      // クリップボードが使えない場合は何もしない（画面に表示されているので手でコピーできる）
+    }
   }
 
   async addFiles(files: Iterable<File>): Promise<void> {

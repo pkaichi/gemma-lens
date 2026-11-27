@@ -4,10 +4,10 @@ use std::ffi::CString;
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::context::LlamaContext;
@@ -27,6 +27,9 @@ use super::{EventSink, Message};
 
 /// GPU に載せる層数。モデルの層数より大きければ全層を載せる。
 const ALL_LAYERS: u32 = 999;
+
+/// モデルが置かれるのを待つ間、ファイルを確認する間隔
+const MODEL_POLL_INTERVAL: Duration = Duration::from_secs(3);
 
 /// モデルを載せる GPU
 struct GpuDevice {
@@ -70,6 +73,10 @@ pub(super) fn run(
     };
 
     loop {
+        // モデルが無ければ、ダウンロードされて置かれるまで待つ
+        if !config.model_path.is_file() && !wait_for_model(&rx, &mut config, &publish) {
+            return;
+        }
         let on_gpu = config.use_gpu && gpu.is_some();
         let mut result = load_and_serve(&backend, &mut config, gpu.as_ref(), on_gpu, &rx, &cancel, &publish);
         // GPU に載らなかった（メモリ不足など）場合は CPU で読み込み直す
@@ -146,6 +153,33 @@ fn wait_for_reload(
     false
 }
 
+/// モデルが置かれるまで待つ。送られてきた解析にはエラーを返す。
+/// 置かれたら true（読み込む）、エンジンが破棄されたら false。
+fn wait_for_model(rx: &Receiver<Message>, config: &mut EngineConfig, publish: &impl Fn(EngineStatus)) -> bool {
+    let dir = config.model_path.parent().map(|d| d.display().to_string()).unwrap_or_default();
+    let file = config
+        .model_path
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    eprintln!("[gemma-lens] モデルが見つかりません: {}", config.model_path.display());
+    publish(EngineStatus::MissingModel { dir, file });
+    loop {
+        match rx.recv_timeout(MODEL_POLL_INTERVAL) {
+            Ok(Message::Job(mut job)) => (job.sink)(StreamEvent::Error {
+                message: "モデルが置かれていないため解析できません".into(),
+            }),
+            Ok(Message::SetGpu(use_gpu)) => config.use_gpu = use_gpu,
+            Err(RecvTimeoutError::Timeout) => {
+                if config.model_path.is_file() {
+                    return true;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+}
+
 /// 回復できないエラー（バックエンド初期化失敗）。以降の解析にはすべてエラーを返す。
 fn serve_errors(message: &str, rx: &Receiver<Message>, config: &mut EngineConfig, publish: &impl Fn(EngineStatus)) {
     while wait_for_reload(message, rx, config, publish) {}
@@ -183,9 +217,13 @@ fn load_and_serve(
     let model = LlamaModel::load_from_file(backend, &config.model_path, &model_params)
         .map_err(|e| format!("モデルの読み込みに失敗しました: {e}"))?;
 
-    let mut mtmd = match &config.mmproj_path {
+    // 画像エンコーダが無ければテキストのみで動かす
+    let mmproj_path = config.mmproj_path.as_ref().filter(|p| p.is_file());
+    if mmproj_path.is_none() {
+        eprintln!("[gemma-lens] 画像エンコーダ (mmproj) が無いため、テキストのみで動作します");
+    }
+    let mut mtmd = match mmproj_path {
         Some(path) => {
-            ensure_file(path)?;
             publish(EngineStatus::Loading { message: format!("画像エンコーダを読み込んでいます（{target}）…") });
             let path_str = path.to_str().ok_or("mmproj のパスに UTF-8 以外の文字が含まれています")?;
             let params = MtmdContextParams {

@@ -2,10 +2,10 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "resources": {
-      "models/gemma-4-E4B-it-Q4_0.gguf": "models/gemma-4-E4B-it-Q4_0.gguf",
-      "models/mmproj-gemma-4-E4B-it-Q8_0.gguf": "models/mmproj-gemma-4-E4B-it-Q8_0.gguf",
       "bundle-libs/lib/": "",
-      "bundle-libs/backends/": "backends/"
+      "bundle-libs/backends/": "backends/",
+      "../LICENSE": "LICENSE",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     }
   }
 }

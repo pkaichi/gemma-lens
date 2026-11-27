@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import type { ChatViewModel } from "../../viewmodels/chatViewModel.svelte";
   import MessageBubble from "./MessageBubble.svelte";
+  import SetupGuide from "./SetupGuide.svelte";
 
   let { vm }: { vm: ChatViewModel } = $props();
   let list: HTMLDivElement;
@@ -23,7 +24,9 @@
 </script>
 
 <div class="list" bind:this={list} onscroll={onScroll}>
-  {#if vm.messages.length === 0}
+  {#if vm.missingModel}
+    <SetupGuide {vm} />
+  {:else if vm.messages.length === 0}
     <div class="empty">
       <p class="pill">画像・PDF・テキストを送ると、Gemma が解析して返信します</p>
       <p class="pill">ネットワークには一切接続しません</p>
