@@ -1,4 +1,4 @@
-//! 生成設定（システムプロンプト・温度・最大トークン）。
+//! アプリの設定（システムプロンプト・温度・最大トークン・GPU の使用）。
 //!
 //! アプリの設定ディレクトリの `settings.json` に保存し、Tauri のウィンドウと
 //! ブラウザのどちらから推論しても同じ設定を使う。編集は `/config` ページから行う。
@@ -25,6 +25,8 @@ pub struct Settings {
     pub system_prompt: String,
     pub temperature: f32,
     pub max_tokens: u32,
+    /// GPU が使える場合は使う
+    pub use_gpu: bool,
 }
 
 impl Default for Settings {
@@ -33,6 +35,7 @@ impl Default for Settings {
             system_prompt: DEFAULT_SYSTEM_PROMPT.into(),
             temperature: 1.0,
             max_tokens: 1024,
+            use_gpu: true,
         }
     }
 }
@@ -122,8 +125,8 @@ mod tests {
 
     #[test]
     fn normalizes_out_of_range_values() {
-        let s = Settings { system_prompt: "  x  ".into(), temperature: 9.0, max_tokens: 1 }.normalized();
-        assert_eq!(s, Settings { system_prompt: "x".into(), temperature: 2.0, max_tokens: MIN_TOKENS });
+        let s = Settings { system_prompt: "  x  ".into(), temperature: 9.0, max_tokens: 1, use_gpu: false }.normalized();
+        assert_eq!(s, Settings { system_prompt: "x".into(), temperature: 2.0, max_tokens: MIN_TOKENS, use_gpu: false });
         let nan = Settings { temperature: f32::NAN, ..Settings::default() }.normalized();
         assert_eq!(nan.temperature, 1.0);
     }
@@ -152,6 +155,12 @@ mod tests {
     }
 
     #[test]
+    fn old_settings_file_without_gpu_field_defaults_to_gpu_on() {
+        let s: Settings = serde_json::from_str(r#"{"systemPrompt":"a","temperature":0.5,"maxTokens":256}"#).unwrap();
+        assert!(s.use_gpu);
+    }
+
+    #[test]
     fn missing_or_broken_file_falls_back_to_default() {
         let path = temp_path("missing");
         assert_eq!(SettingsStore::load(Some(path.clone())).get(), Settings::default());
@@ -166,7 +175,7 @@ mod tests {
         let path = temp_path("roundtrip");
         let store = SettingsStore::load(Some(path.clone()));
         let saved = store
-            .set(Settings { system_prompt: "short".into(), temperature: 0.3, max_tokens: 512 })
+            .set(Settings { system_prompt: "short".into(), temperature: 0.3, max_tokens: 512, use_gpu: false })
             .unwrap();
         assert_eq!(SettingsStore::load(Some(path.clone())).get(), saved);
         assert_eq!(store.reset().unwrap(), Settings::default());

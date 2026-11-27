@@ -38,7 +38,9 @@ pub fn run() {
             let paths = paths::resolve(&handle);
             let settings_path = app.path().app_config_dir().ok().map(|d| d.join("settings.json"));
             let settings = Arc::new(settings::SettingsStore::load(settings_path));
-            let engine = Engine::spawn(EngineConfig::new(paths.model, paths.mmproj), on_status);
+            let backends = paths::resolve_backends(&handle);
+            let config = EngineConfig::new(paths.model, paths.mmproj, settings.get().use_gpu, backends);
+            let engine = Engine::spawn(config, on_status);
             server::start(handle.clone(), engine, settings, status_tx);
 
             if std::env::var_os("GEMMA_LENS_NO_BROWSER").is_none() {

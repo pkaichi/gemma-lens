@@ -14,7 +14,7 @@
       {#if vm.status.state === "loading"}
         {vm.status.message}
       {:else if vm.status.state === "ready"}
-        オフライン ・ {vm.status.vision ? "画像とテキスト" : "テキストのみ"}
+        オフライン ・ {vm.status.gpu ? "GPU" : "CPU"} ・ {vm.status.vision ? "画像とテキスト" : "テキストのみ"}
       {:else}
         {vm.status.message}
       {/if}

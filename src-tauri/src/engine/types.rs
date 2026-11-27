@@ -16,29 +16,52 @@ pub struct EngineConfig {
     pub n_ctx: u32,
     /// バッチサイズ。Gemma 4 の画像は最大 1120 トークンなのでそれ以上にする。
     pub n_batch: u32,
-    /// GPU にオフロードするレイヤー数（CPU ビルドでは無視される）
-    pub n_gpu_layers: u32,
+    /// GPU が使える場合に使うか（GPU のバックエンドを同梱したビルドでのみ効く）
+    pub use_gpu: bool,
+    /// llama.cpp のバックエンド（共有ライブラリ）を読み込むフォルダ
+    pub backends_dir: Option<PathBuf>,
 }
 
 impl EngineConfig {
-    pub fn new(model_path: PathBuf, mmproj_path: Option<PathBuf>) -> Self {
+    pub fn new(
+        model_path: PathBuf,
+        mmproj_path: Option<PathBuf>,
+        use_gpu: bool,
+        backends_dir: Option<PathBuf>,
+    ) -> Self {
         Self {
             model_path,
             mmproj_path,
             n_ctx: 8192,
             n_batch: 2048,
-            n_gpu_layers: 999,
+            use_gpu,
+            backends_dir,
         }
     }
 }
 
-/// エンジンの状態。`engine-status` イベントとしてフロントへ通知する。
+/// エンジンの状態。トレイメニューとブラウザ (SSE) へ通知する。
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum EngineStatus {
     Loading { message: String },
-    Ready { model_name: String, vision: bool },
+    Ready {
+        model_name: String,
+        vision: bool,
+        /// モデルを載せている GPU（CPU で動いている時は None）
+        gpu: Option<String>,
+    },
     Error { message: String },
+}
+
+/// このビルド・この PC で使える GPU と、読み込めたバックエンド。
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hardware {
+    /// 例: "NVIDIA GeForce RTX 5080 (CUDA)"。GPU のバックエンドが無い・GPU が無い場合は None
+    pub gpu: Option<String>,
+    /// 読み込めたデバイスの一覧（例: "CPU (CPU)", "NVIDIA GeForce RTX 5080 (Vulkan)"）
+    pub devices: Vec<String>,
 }
 
 /// 会話の話者。

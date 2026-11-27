@@ -65,9 +65,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
 pub fn status_label(status: &EngineStatus) -> String {
     match status {
         EngineStatus::Loading { message } => message.clone(),
-        EngineStatus::Ready { vision, .. } => {
-            format!("準備完了（{}）", if *vision { "画像とテキスト" } else { "テキストのみ" })
-        }
+        EngineStatus::Ready { vision, gpu, .. } => format!(
+            "準備完了（{} ・ {}）",
+            if gpu.is_some() { "GPU" } else { "CPU" },
+            if *vision { "画像とテキスト" } else { "テキストのみ" }
+        ),
         EngineStatus::Error { message } => format!("エラー: {message}"),
     }
 }

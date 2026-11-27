@@ -1,6 +1,6 @@
-//! 同梱モデルファイルの場所を解決する。
+//! 同梱ファイル（モデル・llama.cpp のバックエンド）の場所を解決する。
 //!
-//! 探索順:
+//! モデルの探索順:
 //! 1. 環境変数 `GEMMA_LENS_MODEL_DIR`
 //! 2. インストール先のリソースディレクトリ `<resource>/models`（配布版）
 //! 3. 実行ファイルと同じ場所の `models`（ポータブル配布）
@@ -46,4 +46,39 @@ pub fn resolve(app: &AppHandle) -> ModelPaths {
         model: dir.join(MODEL_FILE),
         mmproj: mmproj.is_file().then_some(mmproj),
     }
+}
+
+/// llama.cpp のバックエンド（`ggml-cpu-*` / `ggml-vulkan` / `ggml-cuda` などの共有ライブラリ）の場所。
+///
+/// 探索順:
+/// 1. 環境変数 `GEMMA_LENS_BACKENDS_DIR`
+/// 2. インストール先のリソースディレクトリ `<resource>/backends`（配布版）
+/// 3. 実行ファイルと同じ場所の `backends`（ポータブル配布）
+/// 4. 開発時のみ、ビルドで出力された場所
+pub fn resolve_backends(app: &AppHandle) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = std::env::var_os("GEMMA_LENS_BACKENDS_DIR") {
+        candidates.push(PathBuf::from(dir));
+    }
+    if let Ok(resource) = app.path().resource_dir() {
+        candidates.push(resource.join("backends"));
+    }
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        candidates.push(exe_dir.join("backends"));
+    }
+    if cfg!(debug_assertions) {
+        if let Some(dir) = llama_cpp_sys_2::BACKENDS_DIR {
+            candidates.push(PathBuf::from(dir));
+        }
+    }
+    candidates.into_iter().find(|d| has_backend(d))
+}
+
+/// CPU バックエンドがあれば、そのフォルダを使える（GPU は無くても CPU で動く）。
+fn has_backend(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().contains("ggml-cpu"))
+    })
 }

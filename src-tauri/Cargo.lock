@@ -1419,6 +1419,7 @@ dependencies = [
  "base64 0.22.1",
  "encoding_rs",
  "llama-cpp-2",
+ "llama-cpp-sys-2",
  "serde",
  "serde_json",
  "tauri",

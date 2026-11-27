@@ -37,6 +37,8 @@ It has no window: it sits in the system tray and serves a LINE-style chat UI to 
 sudo apt update
 sudo apt install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
   libayatana-appindicator3-dev libssl-dev clang libclang-dev patchelf file
+# for the Vulkan backend (--features vulkan)
+sudo apt install -y libvulkan-dev glslc spirv-headers
 
 # 2. JS dependencies
 pnpm install
@@ -51,10 +53,24 @@ resumes interrupted downloads with the built-in `curl.exe`). Keep the file list/
 ## Development
 
 ```bash
-pnpm app:dev                         # CPU inference
-pnpm tauri dev --features cuda       # NVIDIA GPU (needs CUDA Toolkit 12.8+)
-pnpm tauri dev --features vulkan     # Vulkan (needs the Vulkan SDK)
+pnpm app:dev                              # CPU only
+pnpm tauri dev --features vulkan          # + Vulkan (NVIDIA / AMD / Intel)
+pnpm tauri dev --features vulkan,cuda     # + CUDA (NVIDIA, fastest)
 ```
+
+### llama.cpp backends (dynamic loading)
+
+llama.cpp is built with `dynamic-backends`: the CPU code (one library per instruction set, from SSE4.2 to AVX-512/Zen 4)
+and each GPU backend are separate shared libraries, and the app loads them at startup, so one build runs on any PC
+and picks what it can use (CUDA > ROCm > Metal > Vulkan > CPU). A missing driver just means that backend isn't used.
+Only one GPU is used, even if the same card is visible via both CUDA and Vulkan.
+
+- Vulkan build deps (Ubuntu): `sudo apt install libvulkan-dev glslc spirv-headers` (Windows: LunarG Vulkan SDK)
+- CUDA build deps: CUDA Toolkit 12.8+ (needed for RTX 50 series)
+- `build.rs` collects the libraries into `src-tauri/bundle-libs/` (git-ignored) for bundling:
+  `lib/` (libllama, libggml, … loaded at process start) → resource root, `backends/` → `backends/`
+- Backends are searched in: `GEMMA_LENS_BACKENDS_DIR` → `<resource>/backends` → `backends/` next to the executable → (dev) build output
+- Note: WSL has no Vulkan driver for the GPU (NVIDIA only provides CUDA there), so Vulkan finds no device in WSL
 
 The first build compiles llama.cpp, so it takes several minutes.
 Building is slow on `/mnt/c`, so if it bothers you, move the build output to the Linux side:
@@ -95,7 +111,10 @@ PDFs are read in the browser with pdf.js (bundled, including CMaps for Japanese 
 
 ### Settings page
 
-Generation settings (system prompt, temperature, max tokens) are edited at `http://localhost:1420/config` (alias: `/settings`).
+Settings (system prompt, temperature, max tokens, GPU use) are edited at `http://localhost:1420/config` (alias: `/settings`).
+It also has a **"Use the GPU when available"** toggle: switching it reloads the model on the GPU or CPU
+(only in a CUDA/Vulkan/Metal build with a GPU present; otherwise it always runs on the CPU and the toggle is disabled).
+If loading onto the GPU fails (e.g. out of VRAM), the app falls back to the CPU.
 The chat UI deliberately has no link to it. Settings are saved to `settings.json` in the app config directory
 (Linux: `~/.config/dev.local.gemmalens/`) and apply to both the app window and the browser.
 

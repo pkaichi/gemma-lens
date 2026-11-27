@@ -2,7 +2,7 @@
 
 export type EngineStatus =
   | { state: "loading"; message: string }
-  | { state: "ready"; modelName: string; vision: boolean }
+  | { state: "ready"; modelName: string; vision: boolean; gpu: string | null }
   | { state: "error"; message: string };
 
 export type StreamEvent =
@@ -34,10 +34,18 @@ export interface AnalyzeRequest {
   temperature?: number;
 }
 
-export interface GenerationSettings {
+export interface AppSettings {
   systemPrompt: string;
   temperature: number;
   maxTokens: number;
+  /** GPU が使える場合は使う */
+  useGpu: boolean;
+}
+
+/** このビルド・この PC で使える GPU */
+export interface Hardware {
+  /** 例: "NVIDIA GeForce RTX 5080 (CUDA)"。使えなければ null */
+  gpu: string | null;
 }
 
 export interface PdfPage {

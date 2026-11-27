@@ -1,0 +1,2 @@
+# build.rs が書き出すので監視しない
+bundle-libs/

@@ -4,3 +4,6 @@ src-tauri/target/
 src-tauri/gen/
 # モデルファイルは巨大なのでGit管理しない（scripts/fetch-models.sh で取得）
 src-tauri/models/*.gguf
+
+# build.rs が集める llama.cpp の共有ライブラリ（配布物に同梱する）
+src-tauri/bundle-libs/

@@ -5,13 +5,13 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::context::LlamaContext;
-use llama_cpp_2::llama_backend::LlamaBackend;
+use llama_cpp_2::llama_backend::{load_backends_from_path, LlamaBackend};
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::LlamaModel;
@@ -19,51 +19,177 @@ use llama_cpp_2::mtmd::{
     mtmd_default_marker, MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText,
 };
 use llama_cpp_2::sampling::LlamaSampler;
+use llama_cpp_2::{list_llama_ggml_backend_devices, LlamaBackendDevice, LlamaBackendDeviceType};
 
 use super::prompt;
-use super::types::{AnalyzeRequest, EngineConfig, EngineStatus, StreamEvent};
-use super::{EventSink, Job};
+use super::types::{AnalyzeRequest, EngineConfig, EngineStatus, Hardware, StreamEvent};
+use super::{EventSink, Message};
+
+/// GPU に載せる層数。モデルの層数より大きければ全層を載せる。
+const ALL_LAYERS: u32 = 999;
+
+/// モデルを載せる GPU
+struct GpuDevice {
+    /// ggml のデバイス番号（`LlamaModelParams::with_devices` に渡す）
+    index: usize,
+    /// 表示名 例: "NVIDIA GeForce RTX 5080 (CUDA)"
+    label: String,
+}
+
+/// 読み込んだモデルでの処理を終えた理由
+enum Next {
+    /// GPU 設定が変わって GPU / CPU が切り替わるので、読み込み直す
+    Reload,
+    /// エンジンが破棄された
+    Exit,
+}
 
 pub(super) fn run(
-    config: EngineConfig,
-    rx: Receiver<Job>,
+    mut config: EngineConfig,
+    rx: Receiver<Message>,
     cancel: Arc<AtomicBool>,
+    hardware: Arc<Mutex<Hardware>>,
     publish: impl Fn(EngineStatus),
 ) {
-    if let Err(message) = load_and_serve(&config, &rx, &cancel, &publish) {
-        publish(EngineStatus::Error { message: message.clone() });
-        // 読み込みに失敗しても、送られてきたリクエストにはエラーを返し続ける
-        for mut job in rx.iter() {
-            (job.sink)(StreamEvent::Error { message: message.clone() });
+    // CPU（命令セット別）・GPU のバックエンドを読み込む。初期化より前に行う必要がある
+    if let Err(message) = load_backends(config.backends_dir.as_deref()) {
+        return serve_errors(&message, &rx, &mut config, &publish);
+    }
+    // バックエンドはプロセスで 1 度しか初期化できないので、読み込み直しても使い回す
+    let backend = match LlamaBackend::init() {
+        Ok(b) => b,
+        Err(e) => return serve_errors(&format!("llama.cpp の初期化に失敗しました: {e}"), &rx, &mut config, &publish),
+    };
+    let devices = list_llama_ggml_backend_devices();
+    let gpu = pick_gpu(&devices);
+    let labels: Vec<String> = devices.iter().map(device_label).collect();
+    eprintln!("[gemma-lens] デバイス: {}", labels.join(", "));
+    *hardware.lock().unwrap_or_else(|e| e.into_inner()) = Hardware {
+        gpu: gpu.as_ref().map(|g| g.label.clone()),
+        devices: labels,
+    };
+
+    loop {
+        let on_gpu = config.use_gpu && gpu.is_some();
+        let mut result = load_and_serve(&backend, &mut config, gpu.as_ref(), on_gpu, &rx, &cancel, &publish);
+        // GPU に載らなかった（メモリ不足など）場合は CPU で読み込み直す
+        if let (Err(message), true) = (&result, on_gpu) {
+            eprintln!("[gemma-lens] GPU での読み込みに失敗したため CPU で読み込みます: {message}");
+            result = load_and_serve(&backend, &mut config, gpu.as_ref(), false, &rx, &cancel, &publish);
+        }
+        match result {
+            Ok(Next::Reload) => {}
+            Ok(Next::Exit) => return,
+            Err(message) => {
+                // 読み込みに失敗しても、GPU 設定が変わればもう一度試す
+                if !wait_for_reload(&message, &rx, &mut config, &publish) {
+                    return;
+                }
+            }
         }
     }
 }
 
+fn load_backends(dir: Option<&Path>) -> Result<(), String> {
+    let dir = dir.ok_or("llama.cpp のバックエンド (backends フォルダ) が見つかりません。アプリを入れ直してください。")?;
+    if dir.to_str().is_none() {
+        return Err(format!("バックエンドのパスに UTF-8 以外の文字が含まれています: {}", dir.display()));
+    }
+    load_backends_from_path(dir);
+    Ok(())
+}
+
+fn device_label(d: &LlamaBackendDevice) -> String {
+    format!("{} ({})", d.description, d.backend)
+}
+
+/// 使う GPU を 1 つ選ぶ。同じ GPU が CUDA と Vulkan の両方から見えることがあるので、
+/// 複数に分けて載せず、速いバックエンド（CUDA > ROCm > Metal > Vulkan）のものを使う。
+fn pick_gpu(devices: &[LlamaBackendDevice]) -> Option<GpuDevice> {
+    let backend_rank = |name: &str| match name.to_ascii_lowercase().as_str() {
+        "cuda" => 0,
+        "rocm" | "hip" => 1,
+        "metal" | "mtl" => 2,
+        "vulkan" => 3,
+        _ => 4,
+    };
+    let type_rank = |kind: &LlamaBackendDeviceType| match kind {
+        LlamaBackendDeviceType::Gpu => Some(0),
+        LlamaBackendDeviceType::IntegratedGpu => Some(1),
+        _ => None,
+    };
+    devices
+        .iter()
+        .filter_map(|d| type_rank(&d.device_type).map(|t| (t, backend_rank(&d.backend), d)))
+        .min_by_key(|(t, b, _)| (*t, *b))
+        .map(|(_, _, d)| GpuDevice { index: d.index, label: device_label(d) })
+}
+
+/// エラー状態で待機する。送られてきた解析にはエラーを返す。
+/// GPU 設定の変更を受け取ったら true（読み込み直す）、エンジンが破棄されたら false。
+fn wait_for_reload(
+    message: &str,
+    rx: &Receiver<Message>,
+    config: &mut EngineConfig,
+    publish: &impl Fn(EngineStatus),
+) -> bool {
+    publish(EngineStatus::Error { message: message.to_string() });
+    for msg in rx.iter() {
+        match msg {
+            Message::Job(mut job) => (job.sink)(StreamEvent::Error { message: message.to_string() }),
+            Message::SetGpu(use_gpu) => {
+                config.use_gpu = use_gpu;
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 回復できないエラー（バックエンド初期化失敗）。以降の解析にはすべてエラーを返す。
+fn serve_errors(message: &str, rx: &Receiver<Message>, config: &mut EngineConfig, publish: &impl Fn(EngineStatus)) {
+    while wait_for_reload(message, rx, config, publish) {}
+}
+
+/// モデルを読み込み、解析を処理し続ける。
+/// `available_gpu` は使える GPU、`on_gpu` はそこへモデルを載せるか。
 fn load_and_serve(
-    config: &EngineConfig,
-    rx: &Receiver<Job>,
+    backend: &LlamaBackend,
+    config: &mut EngineConfig,
+    available_gpu: Option<&GpuDevice>,
+    on_gpu: bool,
+    rx: &Receiver<Message>,
     cancel: &AtomicBool,
     publish: &impl Fn(EngineStatus),
-) -> Result<(), String> {
+) -> Result<Next, String> {
     ensure_file(&config.model_path)?;
     let threads = thread::available_parallelism()
         .map(|n| i32::try_from(n.get()).unwrap_or(4))
         .unwrap_or(4);
+    let gpu = available_gpu.filter(|_| on_gpu);
+    let target = gpu.map_or_else(|| "CPU".to_string(), |g| format!("GPU: {}", g.label));
 
-    let backend = LlamaBackend::init().map_err(|e| format!("llama.cpp の初期化に失敗しました: {e}"))?;
-
-    publish(EngineStatus::Loading { message: "言語モデルを読み込んでいます…".into() });
-    let model_params = LlamaModelParams::default().with_n_gpu_layers(config.n_gpu_layers);
-    let model = LlamaModel::load_from_file(&backend, &config.model_path, &model_params)
+    publish(EngineStatus::Loading { message: format!("言語モデルを読み込んでいます（{target}）…") });
+    // GPU を使わない時は全層を CPU に置く。
+    // （GPU 対応ビルドでは、llama.cpp が入力の一括処理だけ GPU を使うことがある）
+    let model_params = match gpu {
+        // 選んだ GPU だけに載せる（同じ GPU が別のバックエンドからも見えている場合に分割させない）
+        Some(g) => LlamaModelParams::default()
+            .with_n_gpu_layers(ALL_LAYERS)
+            .with_devices(&[g.index])
+            .map_err(|e| format!("GPU を選択できません: {e}"))?,
+        None => LlamaModelParams::default().with_n_gpu_layers(0),
+    };
+    let model = LlamaModel::load_from_file(backend, &config.model_path, &model_params)
         .map_err(|e| format!("モデルの読み込みに失敗しました: {e}"))?;
 
     let mut mtmd = match &config.mmproj_path {
         Some(path) => {
             ensure_file(path)?;
-            publish(EngineStatus::Loading { message: "画像エンコーダを読み込んでいます…".into() });
+            publish(EngineStatus::Loading { message: format!("画像エンコーダを読み込んでいます（{target}）…") });
             let path_str = path.to_str().ok_or("mmproj のパスに UTF-8 以外の文字が含まれています")?;
             let params = MtmdContextParams {
-                use_gpu: true,
+                use_gpu: gpu.is_some(),
                 print_timings: false,
                 n_threads: threads,
                 media_marker: CString::new(mtmd_default_marker()).expect("marker has no NUL"),
@@ -85,7 +211,7 @@ fn load_and_serve(
         .with_n_threads(threads)
         .with_n_threads_batch(threads);
     let mut ctx = model
-        .new_context(&backend, ctx_params)
+        .new_context(backend, ctx_params)
         .map_err(|e| format!("推論コンテキストの作成に失敗しました: {e}"))?;
 
     let model_name = config
@@ -94,15 +220,26 @@ fn load_and_serve(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     let vision = mtmd.as_ref().is_some_and(MtmdContext::support_vision);
-    publish(EngineStatus::Ready { model_name, vision });
+    publish(EngineStatus::Ready { model_name, vision, gpu: gpu.map(|g| g.label.clone()) });
 
-    for mut job in rx.iter() {
-        let result = generate(&model, &mut ctx, mtmd.as_mut(), &job.req, cancel, &mut job.sink, config.n_batch);
-        if let Err(message) = result {
-            (job.sink)(StreamEvent::Error { message });
+    for msg in rx.iter() {
+        match msg {
+            Message::Job(mut job) => {
+                let result = generate(&model, &mut ctx, mtmd.as_mut(), &job.req, cancel, &mut job.sink, config.n_batch);
+                if let Err(message) = result {
+                    (job.sink)(StreamEvent::Error { message });
+                }
+            }
+            Message::SetGpu(use_gpu) => {
+                config.use_gpu = use_gpu;
+                // GPU / CPU が実際に切り替わる時だけ読み込み直す（GPU が無ければ常に CPU のまま）
+                if (use_gpu && available_gpu.is_some()) != on_gpu {
+                    return Ok(Next::Reload);
+                }
+            }
         }
     }
-    Ok(())
+    Ok(Next::Exit)
 }
 
 fn generate(

@@ -5,7 +5,8 @@
 //! - `GET  /api/status/stream`  状態変化の通知 (Server-Sent Events)
 //! - `POST /api/analyze`        解析。結果を NDJSON (1 行 1 イベント) でストリーミング
 //! - `POST /api/cancel`         実行中の生成を中断
-//! - `GET|PUT|DELETE /api/settings`  生成設定の取得・保存・初期化（`/config` ページ用）
+//! - `GET|PUT|DELETE /api/settings`  設定の取得・保存・初期化（`/config` ページ用）
+//! - `GET  /api/hardware`       使える GPU
 //! - それ以外                   画面 (アプリに埋め込まれたフロントエンド。`/config` なども index.html)
 //!
 //! ポートは配布版 1420 / 開発時 1430（1420 は Vite が使い、`/api` をここへ転送する）。
@@ -29,7 +30,7 @@ use tokio_stream::wrappers::{BroadcastStream, UnboundedReceiverStream};
 use tokio_stream::{Stream, StreamExt};
 
 use crate::engine::types::AnalyzeRequestDto;
-use crate::engine::{Engine, EngineStatus, StreamEvent};
+use crate::engine::{Engine, EngineStatus, Hardware, StreamEvent};
 use crate::settings::{Settings, SettingsStore};
 
 const RELEASE_PORT: u16 = 1420;
@@ -95,6 +96,7 @@ fn router(state: AppState) -> Router {
         .route("/api/analyze", post(analyze))
         .route("/api/cancel", post(cancel))
         .route("/api/settings", put(save_settings).get(get_settings).delete(reset_settings))
+        .route("/api/hardware", get(hardware))
         .fallback(get(page_asset))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn(local_host_only))
@@ -187,18 +189,28 @@ async fn get_settings(State(s): State<AppState>) -> Json<Settings> {
 }
 
 async fn save_settings(State(s): State<AppState>, Json(settings): Json<Settings>) -> Response {
-    settings_response(s.settings.set(settings))
+    let result = s.settings.set(settings);
+    settings_response(&s, result)
 }
 
 async fn reset_settings(State(s): State<AppState>) -> Response {
-    settings_response(s.settings.reset())
+    let result = s.settings.reset();
+    settings_response(&s, result)
 }
 
-fn settings_response(result: Result<Settings, String>) -> Response {
+/// 保存結果を返す。GPU 設定はエンジンにも伝える（変わっていなければ何もしない）。
+fn settings_response(s: &AppState, result: Result<Settings, String>) -> Response {
     match result {
-        Ok(saved) => Json(saved).into_response(),
+        Ok(saved) => {
+            s.engine.set_gpu(saved.use_gpu);
+            Json(saved).into_response()
+        }
         Err(message) => (StatusCode::INTERNAL_SERVER_ERROR, message).into_response(),
     }
+}
+
+async fn hardware(State(s): State<AppState>) -> Json<Hardware> {
+    Json(s.engine.hardware())
 }
 
 /// アプリに埋め込まれたフロントエンドを返す（開発時は dist/ を読む）。

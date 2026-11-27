@@ -3,9 +3,7 @@
   import { ConfigViewModel } from "../../viewmodels/configViewModel.svelte";
 
   const vm = new ConfigViewModel();
-  onMount(() => {
-    vm.init();
-  });
+  onMount(() => vm.init());
 </script>
 
 <div class="page">
@@ -18,6 +16,7 @@
     <p class="status">
       {#if vm.status.state === "ready"}
         モデル: {vm.status.modelName}（{vm.status.vision ? "画像とテキスト" : "テキストのみ"}）
+        ・ {vm.status.gpu ? `GPU: ${vm.status.gpu}` : "CPU で動作中"}
       {:else if vm.status.state === "loading"}
         {vm.status.message}
       {:else}
@@ -45,6 +44,36 @@
       <input id="max-tokens" type="number" min="16" max="8192" step="16" bind:value={vm.maxTokens} disabled={vm.phase === "loading"} />
     </section>
 
+    <section>
+      <div class="toggle-row">
+        <div>
+          <span class="label" id="gpu-label">GPU が使える場合は使う</span>
+          <p class="hint">
+            {#if vm.gpuAvailable}
+              {vm.hardware.gpu} にモデルを載せて高速に動かします。切り替えるとモデルを読み込み直します（数十秒）。
+            {:else}
+              このビルドは CPU 版か、使える GPU が見つからないため、常に CPU で動きます。
+              GPU を使うには CUDA / Vulkan 対応でビルドしてください。
+            {/if}
+          </p>
+          {#if vm.fellBackToCpu}
+            <p class="hint warn">GPU に読み込めなかったため（メモリ不足など）、CPU で動いています。</p>
+          {/if}
+        </div>
+        <button
+          type="button"
+          class="switch"
+          role="switch"
+          aria-checked={vm.useGpu}
+          aria-labelledby="gpu-label"
+          disabled={vm.phase === "loading" || !vm.gpuAvailable}
+          onclick={() => (vm.useGpu = !vm.useGpu)}
+        >
+          <span class="knob"></span>
+        </button>
+      </div>
+    </section>
+
     {#if vm.message}
       <p class="message {vm.message.kind}">{vm.message.text}</p>
     {/if}
@@ -67,7 +96,25 @@
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px;
   }
   section { display: flex; flex-direction: column; gap: 6px; }
-  label { font-weight: 600; display: flex; gap: 8px; align-items: baseline; }
+  label, .label { font-weight: 600; display: flex; gap: 8px; align-items: baseline; }
+  .toggle-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .toggle-row .hint { margin-top: 6px; }
+  .warn { color: var(--warn); }
+  .switch {
+    position: relative; flex: none;
+    width: 46px; height: 26px; border-radius: 999px;
+    border: none; padding: 0; background: var(--border);
+    transition: background 0.15s;
+  }
+  .switch[aria-checked="true"] { background: var(--ok); }
+  .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .knob {
+    position: absolute; top: 3px; left: 3px;
+    width: 20px; height: 20px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    transition: transform 0.15s;
+  }
+  .switch[aria-checked="true"] .knob { transform: translateX(20px); }
   output { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
   .hint { margin: 0; font-size: 12px; color: var(--muted); }
   textarea, input[type="number"] {

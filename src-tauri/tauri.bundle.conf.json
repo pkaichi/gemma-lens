@@ -3,7 +3,9 @@
   "bundle": {
     "resources": {
       "models/gemma-4-E4B-it-Q4_0.gguf": "models/gemma-4-E4B-it-Q4_0.gguf",
-      "models/mmproj-gemma-4-E4B-it-Q8_0.gguf": "models/mmproj-gemma-4-E4B-it-Q8_0.gguf"
+      "models/mmproj-gemma-4-E4B-it-Q8_0.gguf": "models/mmproj-gemma-4-E4B-it-Q8_0.gguf",
+      "bundle-libs/lib/": "",
+      "bundle-libs/backends/": "backends/"
     }
   }
 }
