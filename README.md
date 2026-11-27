@@ -45,6 +45,9 @@ pnpm install
 pnpm fetch-models
 ```
 
+On Windows (PowerShell), use `pnpm fetch-models:win` instead (`scripts/fetch-models.ps1`: same files and SHA256 check,
+resumes interrupted downloads with the built-in `curl.exe`). Keep the file list/hashes in both scripts in sync.
+
 ## Development
 
 ```bash
