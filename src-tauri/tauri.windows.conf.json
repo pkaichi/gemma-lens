@@ -10,7 +10,9 @@
         "languages": [
           "Japanese",
           "English"
-        ]
+        ],
+        "startMenuFolder": "Gemma Lens",
+        "installerHooks": "windows/installer-hooks.nsh"
       }
     },
     "resources": {
