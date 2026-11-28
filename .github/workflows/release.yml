@@ -56,9 +56,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Windows はビルドフォルダを D:\t に移す（下の「ビルドフォルダを短くする」を参照）。
+          # cache_target は rust-cache 用で、src-tauri からの相対パス
           - os: windows-latest
+            target_dir: D:/t
+            cache_target: ../../../../t
           # AppImage は作った環境より新しい glibc の PC でしか動かないので、古めの Ubuntu で作る
           - os: ubuntu-22.04
+            target_dir: src-tauri/target
+            cache_target: target
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +114,14 @@ jobs:
         shell: bash
         run: echo "CMAKE_GENERATOR=Ninja" >> "$GITHUB_ENV"
 
+      # cl.exe はパスが 260 文字を超えるファイルを作れない。llama.cpp のビルドは
+      # target/release/build/llama-cpp-sys-2-<hash>/out/build/ggml/src/ggml-vulkan/vulkan-shaders-gen-prefix/...
+      # と深くなり、作業フォルダ（D:\a\gemma-lens\gemma-lens\src-tauri）の下では上限を超える（C1083）
+      - name: ビルドフォルダを短くする（Windows）
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "CARGO_TARGET_DIR=${{ matrix.target_dir }}" >> "$GITHUB_ENV"
+
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -124,7 +138,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: src-tauri -> ${{ matrix.cache_target }}
           key: vulkan
 
       - run: pnpm install --frozen-lockfile
@@ -143,7 +157,7 @@ jobs:
         with:
           name: gemma-lens-${{ runner.os }}
           path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/appimage/*.AppImage
+            ${{ matrix.target_dir }}/release/bundle/nsis/*.exe
+            ${{ matrix.target_dir }}/release/bundle/deb/*.deb
+            ${{ matrix.target_dir }}/release/bundle/appimage/*.AppImage
           if-no-files-found: error
