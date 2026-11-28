@@ -84,11 +84,36 @@ fn stage_bundle_libs() -> Result<(), String> {
         copy_matching(&out.join(dir), &lib_dst, is_runtime_library)?;
     }
     copy_matching(&backends, &backends_dst, |_| true)?;
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        set_rpath(&lib_dst, "$ORIGIN")?;
+        set_rpath(&backends_dst, "$ORIGIN/..")?;
+    }
 
     // cargo は以前ビルドした feature の組み合わせに戻すと、このスクリプトを実行せず前回の結果を使う。
     // その間に別の組み合わせで bundle-libs が書き換わっていると中身が食い違うので、
     // 集めた元の場所を記録したファイルを監視し、書き換わっていれば実行し直させる。
     fs::write(&stamp, source).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// `dir` 内の共有ライブラリに、依存ライブラリを探す場所 (RUNPATH) を書き込む。
+/// llama.cpp のインストール時に RUNPATH が消えるため、`backends/libggml-cpu-*.so` などが
+/// 1 つ上の `libggml-base.so.0` を見つけられず、AppImage を作る linuxdeploy が失敗する。
+/// （実行時はアプリが先に読み込んだ libggml-base を使うので、RUNPATH が無くても動く）
+fn set_rpath(dir: &Path, rpath: &str) -> Result<(), String> {
+    let Ok(entries) = fs::read_dir(dir) else { return Ok(()) };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let status = std::process::Command::new("patchelf")
+            .arg("--set-rpath")
+            .arg(rpath)
+            .arg(&path)
+            .status()
+            .map_err(|e| format!("patchelf を実行できません（sudo apt install patchelf）: {e}"))?;
+        if !status.success() {
+            return Err(format!("patchelf が失敗しました: {}", path.display()));
+        }
+    }
     Ok(())
 }
 
