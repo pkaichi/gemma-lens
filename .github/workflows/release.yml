@@ -98,7 +98,10 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      # stable に固定しない: 新しい cargo は build フォルダの構成が変わり（build/<crate>/<hash>/out）、
+      # llama-cpp-sys-2 0.1.161 の build.rs が target フォルダを誤って求めて失敗する（deps へのリンクで NotFound）。
+      # 動作を確認済みのバージョンに固定する（llama-cpp-2 を上げるときに見直す）
+      - uses: dtolnay/rust-toolchain@1.94.0
 
       - uses: Swatinem/rust-cache@v2
         with:
