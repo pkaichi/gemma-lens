@@ -89,6 +89,25 @@ jobs:
           cmake --install "$src/build" --prefix "$VULKAN_SDK"
           cmake -E md5sum "$VULKAN_SDK/include/spirv/unified1/spirv.hpp"
 
+      # Windows は CMake の生成器を Visual Studio から Ninja に変える。Visual Studio の生成器では
+      # llama.cpp の vulkan-shaders-gen（ExternalProject）の install が configure より先に走ることがあり、
+      # 「Not a file: .../cmake_install.cmake」で失敗する。Ninja は cl.exe を PATH から使うので、
+      # MSVC の開発者環境も読み込む（cmake クレートは CMAKE_GENERATOR を見る）
+      - name: MSVC の開発者環境（Windows）
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Ninja（Windows）
+        if: runner.os == 'Windows'
+        uses: seanmiddleditch/gha-setup-ninja@v5
+
+      - name: CMake の生成器を Ninja にする（Windows）
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "CMAKE_GENERATOR=Ninja" >> "$GITHUB_ENV"
+
       - uses: pnpm/action-setup@v4
         with:
           version: 10
